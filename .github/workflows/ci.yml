@@ -1,0 +1,55 @@
+# Each v* tag: builds glove-translate in Debian trixie (the base of Glove OS), makes the .deb,
+# installs it, translates one sentence, and publishes it on the release. Glove OS takes it from
+# there into its apt repository and its ISO (glove_translate_version in its glove-setup-tool.sh).
+name: Glove Translate
+
+on:
+  push:
+    branches: [master]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  deb:
+    name: Debian (.deb)
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check the version against the tag
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          v=$(cat VERSION)
+          [ "v$v" = "$GITHUB_REF_NAME" ] || { echo "::error::VERSION says $v, but the tag is $GITHUB_REF_NAME"; exit 1; }
+
+      - name: Build, package, install and translate (debian:trixie)
+        run: docker run --rm -v "$PWD:/src" -w /src debian:trixie sh ci/debian.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: glove-translate-deb
+          path: pacotes/*.deb
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: Publish on the release
+    needs: [deb]
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: glove-translate-deb
+          path: pacotes
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" pacotes/*.deb --repo "$GITHUB_REPOSITORY" --title "Glove Translate ${GITHUB_REF_NAME#v}" --notes "Offline translations of Glove OS ${GITHUB_REF_NAME#v} (Bergamot). Glove OS gets it from its own apt repository; the .deb below works on Debian trixie." \
+            || gh release upload "$GITHUB_REF_NAME" pacotes/*.deb --repo "$GITHUB_REPOSITORY" --clobber
